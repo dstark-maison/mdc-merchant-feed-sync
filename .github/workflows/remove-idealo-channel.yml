@@ -11,7 +11,10 @@ name: Remove idealo channel (one-time, 31 Dec 2026)
 # says so and the file has to be deleted by hand.
 
 on:
-  # SCHEDULE_PLACEHOLDER
+  schedule:
+    # 09:00 UTC on 31 Dec = 10:00 Europe/Berlin (CET, UTC+1). Cron is UTC-only and has no year field, so the
+    # "Date / year guard" step enforces year 2026 (in any other year this run exits without doing anything).
+    - cron: "0 9 31 12 *"
   workflow_dispatch:
     inputs:
       DRY_RUN:
@@ -104,8 +107,9 @@ jobs:
           echo "FILES_CHANGED=$(grep -c '^Files ' "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
           echo "FILES_ADDED=$(grep -c '^Only in '"$work" "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
           # idealo mentions that remain (docs / comments / shared helpers) -- informational, for the owner
-          grep -rliI idealo --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=.pytest_cache --exclude-dir=scripts \
-            --exclude="$SELF_WORKFLOW" "$work" 2>/dev/null | sed "s#$work/##" | sort > "$RUNNER_TEMP/remaining.txt" || true
+          grep -rciI idealo --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=.pytest_cache --exclude-dir=scripts \
+            --exclude="$SELF_WORKFLOW" "$work" 2>/dev/null | grep -v ':0$' | sed "s#$work/##" | sort \
+            | awk -F: '{printf "%s -- %s mention(s)\n", $1, $2}' > "$RUNNER_TEMP/remaining.txt" || true
 
       - name: Disable the idealo daily-build workflow
         if: env.PROCEED == 'true' && env.ABORT_REASON == '' && env.DRY_RUN != 'true'
@@ -192,10 +196,20 @@ jobs:
               echo; echo "<details><summary>Removal plan</summary>"; echo; echo '```'
               grep -v '^deleted  reports/' "$RUNNER_TEMP/actions.txt"; echo "(+ $(grep -c '^deleted  reports/' "$RUNNER_TEMP/actions.txt" || true) idealo report files in reports/)"; echo '```'; echo "</details>"
             fi
-            if [ -s "$RUNNER_TEMP/remaining.txt" ]; then
-              echo; echo "<details><summary>Files that still mention idealo afterwards (docs, comments, shared helpers: left alone on purpose)</summary>"; echo; echo '```'
-              cat "$RUNNER_TEMP/remaining.txt"; echo '```'; echo "</details>"
-            fi
+            # January cleanup: everything idealo-related that this job deliberately did NOT touch
+            echo; echo "## January cleanup (left alone on purpose)"; echo
+            echo "Files that still mention idealo after the removal (path -- number of lines mentioning it):"; echo; echo '```'
+            if [[ "$WF_FILE" == deleted* ]]; then grep -v "^.github/workflows/$IDEALO_WORKFLOW " "$RUNNER_TEMP/remaining.txt" || true
+            else cat "$RUNNER_TEMP/remaining.txt" 2>/dev/null || echo "(not computed)"; fi
+            echo '```'; echo
+            echo "Notes for the cleanup:"
+            echo "- delivery_times.yaml: config for the idealo delivery column only -- idle now, can be deleted."
+            echo "- black_week.py: idealo_price() and its tests in tests/test_black_week.py are unused now (shared module, so not touched)."
+            echo "- README.md (the whole idealo feed section), CHANGELOG.md, BACKLOG.md: documentation of the removed channel."
+            echo "- Comments in build_feed.py, black_week.py, title_override.py, feed_exclusions.yaml, build-feed.yml: wording only, no code."
+            echo "- data/google_merchant_*_exclusions.csv: the word idealo appears inside exclusion reasons (generated data, fades out by itself)."
+            echo "- .github/workflows/$IDEALO_WORKFLOW: ${WF_FILE:-n/a (dry run)}."
+            echo "- This job itself is now dead weight: scripts/remove_idealo_channel.py and .github/workflows/$SELF_WORKFLOW can be deleted too."
           } > "$RUNNER_TEMP/body.md"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md" --assignee "$ASSIGNEE" \
             || gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
