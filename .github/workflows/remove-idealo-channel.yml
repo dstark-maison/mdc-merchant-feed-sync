@@ -207,7 +207,7 @@ jobs:
             echo "- black_week.py: idealo_price() and its tests in tests/test_black_week.py are unused now (shared module, so not touched)."
             echo "- README.md (the whole idealo feed section), CHANGELOG.md, BACKLOG.md: documentation of the removed channel."
             echo "- Comments in build_feed.py, black_week.py, title_override.py, feed_exclusions.yaml, build-feed.yml: wording only, no code."
-            echo "- data/google_merchant_*_exclusions.csv: the word idealo appears inside exclusion reasons (generated data, fades out by itself)."
+            echo "- data/google_merchant_*_exclusions.csv and the daily reports/YYYY-MM-DD*.md: the word idealo comes from a hard-coded exclusion-reason string in build_feed.py (outlet products: 'excluded from GMC and idealo'), so it keeps being generated until that string is reworded -- a GMC code change, therefore not done here."
             echo "- .github/workflows/$IDEALO_WORKFLOW: ${WF_FILE:-n/a (dry run)}."
             echo "- This job itself is now dead weight: scripts/remove_idealo_channel.py and .github/workflows/$SELF_WORKFLOW can be deleted too."
           } > "$RUNNER_TEMP/body.md"
