@@ -91,6 +91,13 @@ REPORTS_DIR = ROOT / "reports"
 DATA_DIR.mkdir(exist_ok=True)
 REPORTS_DIR.mkdir(exist_ok=True)
 
+# Kill switch for the idealo output. False (since 2026-11-30, owner request) =
+# publish an EMPTY feed: header row only, zero offers, so idealo delists
+# everything on its next import. main() then skips the Shopify calls entirely.
+# Flip to True to resume normal output. Affects ONLY this script -- the GMC
+# feeds (build_feed.py) are untouched.
+IDEALO_FEED_ENABLED = False
+
 # ---------------------------------------------------------------------------
 # idealo CSV Feed Import spec -- General formatting rules: comma-delimited,
 # UTF-8, ";" for in-column lists (imageUrls here).
@@ -557,7 +564,12 @@ def main():
     parser.add_argument("--out", default="idealo_feed", help="Output basename under data/ (default: idealo_feed)")
     args = parser.parse_args()
 
-    if args.source == "csv":
+    if not IDEALO_FEED_ENABLED:
+        # Empty feed: no Shopify/CSV reads, no offers. Same writers as the normal run, so the
+        # header-only CSV, the (empty) exclusions log and a report are all produced.
+        rows, product_types, variant_ids = [], {}, {}
+        run_label = f"DISABLED (IDEALO_FEED_ENABLED=False) -- empty feed on {date.today().isoformat()}"
+    elif args.source == "csv":
         if not args.csv_path:
             parser.error("--csv-path is required when --source csv")
         if args.market != "de":
