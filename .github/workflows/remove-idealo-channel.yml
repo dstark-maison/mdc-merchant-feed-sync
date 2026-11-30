@@ -94,8 +94,10 @@ jobs:
           echo "TESTS_AFTER=$(cat "$RUNNER_TEMP/tests_after.txt")" >> "$GITHUB_ENV"
           # what changed vs. the checkout; GMC pieces must not be in it
           diff -rq --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache "$GITHUB_WORKSPACE" "$work" > "$RUNNER_TEMP/changed.txt" || true
-          # anchored on the path separator so tests/test_black_week.py (an intended edit) does not match black_week.py
-          if grep -E '/(build_feed|black_week|title_override)\.py( |$)|/data/google_merchant|/brands\.yaml|/feed_exclusions\.yaml' "$RUNNER_TEMP/changed.txt"; then
+          # turn the diff lines into plain relative paths and match them EXACTLY (so tests/test_black_week.py -- an
+          # intended edit -- is not confused with black_week.py, and a deleted file is caught as well as a changed one)
+          sed -E 's#^Only in ([^:]+): (.*)$#\1/\2#; s#^Files (.*) and .* differ$#\1#' "$RUNNER_TEMP/changed.txt"             | sed -E "s#^($GITHUB_WORKSPACE|$work)/##" | sort -u > "$RUNNER_TEMP/changed_paths.txt"
+          if grep -E '^(build_feed\.py|black_week\.py|title_override\.py|brands\.yaml|feed_exclusions\.yaml|data/google_merchant[^/]*)$' "$RUNNER_TEMP/changed_paths.txt"; then
             abort "GMC/shared files would be touched by the removal (see run log)."
           fi
           echo "FILES_REMOVED=$(grep -c '^Only in '"$GITHUB_WORKSPACE" "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
