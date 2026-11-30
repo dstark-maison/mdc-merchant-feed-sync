@@ -1,0 +1,205 @@
+name: Remove idealo channel (one-time, 31 Dec 2026)
+
+# One-time job: idealo contract ends 2026-12-30. Removes the idealo channel from this repo with
+# scripts/remove_idealo_channel.py (idealo_feed.py, data/idealo_feed*.csv, reports/*_idealo.md, idealo tests,
+# idealo source row of brand_title_dryrun.py). GMC feed, build_feed.py, black_week.py and the GMC data are untouched.
+# The remaining tests must pass before anything is committed. Result of every run (success / abort reason / error)
+# is opened as a GitHub issue assigned to the owner.
+#
+# NOTE: a push with GITHUB_TOKEN is refused when it touches .github/workflows/*. So build-idealo-feed.yml is
+# DISABLED (actions: write) and its deletion is attempted as a separate second commit; if GitHub refuses, the issue
+# says so and the file has to be deleted by hand.
+
+on:
+  # SCHEDULE_PLACEHOLDER
+  workflow_dispatch:
+    inputs:
+      DRY_RUN:
+        description: "true = rehearsal on a throwaway copy: NO push, NO change in the repo, NO disabling (the result issue is still created)."
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # commit + push to master
+  issues: write     # result issue
+  actions: write    # gh workflow disable (build-idealo-feed.yml and this workflow)
+
+concurrency:
+  group: remove-idealo-channel
+  cancel-in-progress: false
+
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.DRY_RUN || 'false' }}
+  RUN_YEAR: "2026"
+  NOT_BEFORE: "2026-12-31"          # Europe/Berlin date; "or later" covers a delayed cron
+  ASSIGNEE: dstark-maison
+  SELF_WORKFLOW: remove-idealo-channel.yml
+  IDEALO_WORKFLOW: build-idealo-feed.yml
+  MSG: "Remove idealo channel (idealo contract ended 2026-12-30)"
+
+jobs:
+  remove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Date / year guard
+        run: |
+          today=$(TZ=Europe/Berlin date +%F)
+          echo "today (Europe/Berlin) = $today, DRY_RUN=$DRY_RUN, event=${{ github.event_name }}"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "PROCEED=true" >> "$GITHUB_ENV"; echo "dry run: date guard bypassed"; exit 0
+          fi
+          if [ "${today:0:4}" = "$RUN_YEAR" ] && [[ ! "$today" < "$NOT_BEFORE" ]]; then
+            echo "PROCEED=true" >> "$GITHUB_ENV"
+          else
+            echo "PROCEED=false" >> "$GITHUB_ENV"
+            echo "Guard: not (year $RUN_YEAR and date >= $NOT_BEFORE) -- exiting without action."
+          fi
+
+      - uses: actions/checkout@v7
+        if: env.PROCEED == 'true'
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        if: env.PROCEED == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies + baseline tests
+        if: env.PROCEED == 'true'
+        run: |
+          : > "$RUNNER_TEMP/report.md"
+          pip install -r requirements.txt
+          python -m pytest -q 2>&1 | tail -1 | tee "$RUNNER_TEMP/tests_before.txt" || true
+          echo "TESTS_BEFORE=$(cat "$RUNNER_TEMP/tests_before.txt")" >> "$GITHUB_ENV"
+
+      - name: Rehearsal on a throwaway copy (tests must pass, GMC untouched)
+        if: env.PROCEED == 'true' && env.ABORT_REASON == ''
+        run: |
+          abort() { echo "ABORT_REASON=$1" >> "$GITHUB_ENV"; echo "::error::$1"; exit 0; }
+          work="$RUNNER_TEMP/work"; mkdir -p "$work"
+          tar -c --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache . | tar -x -C "$work"
+          ( cd "$work" && python scripts/remove_idealo_channel.py --root . ) > "$RUNNER_TEMP/actions.txt" 2> "$RUNNER_TEMP/script_err.txt" \
+            || abort "Removal script aborted on the rehearsal copy: $(tr '\n' ' ' < "$RUNNER_TEMP/script_err.txt" | cut -c1-400)"
+          cat "$RUNNER_TEMP/actions.txt" | grep -v '^deleted  reports/' || true
+          ( cd "$work" && python -m pytest -q 2>&1 | tail -15 ) | tee "$RUNNER_TEMP/tests_after_full.txt"
+          tail -1 "$RUNNER_TEMP/tests_after_full.txt" > "$RUNNER_TEMP/tests_after.txt"
+          grep -q ' passed' "$RUNNER_TEMP/tests_after.txt" && ! grep -qE 'failed|error' "$RUNNER_TEMP/tests_after.txt" \
+            || abort "Tests do NOT pass after the removal (rehearsal copy): $(cat "$RUNNER_TEMP/tests_after.txt")"
+          echo "TESTS_AFTER=$(cat "$RUNNER_TEMP/tests_after.txt")" >> "$GITHUB_ENV"
+          # what changed vs. the checkout; GMC pieces must not be in it
+          diff -rq --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache "$GITHUB_WORKSPACE" "$work" > "$RUNNER_TEMP/changed.txt" || true
+          if grep -E 'build_feed\.py|black_week\.py|title_override\.py|google_merchant|brands\.yaml|feed_exclusions\.yaml' "$RUNNER_TEMP/changed.txt"; then
+            abort "GMC/shared files would be touched by the removal (see run log)."
+          fi
+          echo "FILES_REMOVED=$(grep -c '^Only in '"$GITHUB_WORKSPACE" "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
+          echo "FILES_CHANGED=$(grep -c '^Files ' "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
+          echo "FILES_ADDED=$(grep -c '^Only in '"$work" "$RUNNER_TEMP/changed.txt" || true)" >> "$GITHUB_ENV"
+          # idealo mentions that remain (docs / comments / shared helpers) -- informational, for the owner
+          grep -rliI idealo --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=.pytest_cache --exclude-dir=scripts \
+            --exclude="$SELF_WORKFLOW" "$work" 2>/dev/null | sed "s#$work/##" | sort > "$RUNNER_TEMP/remaining.txt" || true
+
+      - name: Disable the idealo daily-build workflow
+        if: env.PROCEED == 'true' && env.ABORT_REASON == '' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh workflow disable "$IDEALO_WORKFLOW" --repo "$GITHUB_REPOSITORY"; then echo "IDEALO_WF_DISABLED=yes" >> "$GITHUB_ENV"
+          else echo "IDEALO_WF_DISABLED=FAILED" >> "$GITHUB_ENV"; fi
+
+      - name: Apply, commit, push
+        if: env.PROCEED == 'true' && env.ABORT_REASON == '' && env.DRY_RUN != 'true'
+        run: |
+          abort() { echo "ABORT_REASON=$1" >> "$GITHUB_ENV"; echo "::error::$1"; exit 0; }
+          git config user.name "merchant-feed-sync-bot"
+          git config user.email "actions@users.noreply.github.com"
+          python scripts/remove_idealo_channel.py --root . > /dev/null || abort "Removal script aborted on the real checkout."
+          python -m pytest -q 2>&1 | tail -1 | grep -q ' passed' || abort "Tests failed on the real checkout after the removal -- nothing committed."
+          git add -A
+          git commit -q -m "$MSG" -m "Removes idealo_feed.py, data/idealo_feed*.csv, reports/*_idealo.md and the idealo tests; GMC feed and build_feed.py untouched. Done by .github/workflows/$SELF_WORKFLOW."
+          pushed=no
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:master; then pushed=yes; break; fi
+            echo "Push rejected (attempt $attempt/5) -- resetting to origin/master and redoing the removal"
+            sleep 10
+            git fetch origin master
+            git reset -q --hard origin/master
+            python scripts/remove_idealo_channel.py --root . > /dev/null || abort "After a rejected push the removal script no longer applies on the new master -- nothing pushed."
+            python -m pytest -q 2>&1 | tail -1 | grep -q ' passed' || abort "Tests failed after re-applying on the new master -- nothing pushed."
+            git add -A
+            git commit -q -m "$MSG"
+          done
+          [ "$pushed" = yes ] || abort "git push failed after 5 attempts."
+          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          # second, separate commit: the idealo workflow file (GITHUB_TOKEN may be refused -- then it stays disabled)
+          if [ -f ".github/workflows/$IDEALO_WORKFLOW" ]; then
+            git rm -q ".github/workflows/$IDEALO_WORKFLOW"
+            git commit -q -m "Remove the idealo daily-build workflow"
+            if git push origin HEAD:master 2> "$RUNNER_TEMP/wf_push_err.txt"; then
+              echo "WF_FILE=deleted (own commit $(git rev-parse --short HEAD))" >> "$GITHUB_ENV"
+            else
+              git reset -q --hard HEAD~1
+              echo "WF_FILE=NOT deleted -- GitHub refuses workflow-file changes from GITHUB_TOKEN ($(tr '\n' ' ' < "$RUNNER_TEMP/wf_push_err.txt" | cut -c1-160)). It is DISABLED; delete .github/workflows/$IDEALO_WORKFLOW by hand." >> "$GITHUB_ENV"
+            fi
+          else
+            echo "WF_FILE=already absent" >> "$GITHUB_ENV"
+          fi
+
+      - name: Self-disable
+        if: env.PROCEED == 'true' && env.ABORT_REASON == '' && env.DRY_RUN != 'true' && env.COMMIT_SHA != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh workflow disable "$SELF_WORKFLOW" --repo "$GITHUB_REPOSITORY"; then echo "SELF_DISABLE=disabled" >> "$GITHUB_ENV"
+          else echo "SELF_DISABLE=FAILED to disable -- disable $SELF_WORKFLOW manually" >> "$GITHUB_ENV"; fi
+
+      - name: Open result issue (always)
+        if: always() && env.PROCEED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          prefix=""; [ "$DRY_RUN" = "true" ] && prefix="[DRY RUN] "
+          if [ -n "$ABORT_REASON" ]; then status="ABORTED"
+          elif [ "$JOB_STATUS" != "success" ]; then status="ERROR"
+          elif [ "$DRY_RUN" != "true" ] && [ -z "$COMMIT_SHA" ]; then status="ERROR"
+          else status="OK"; fi
+          title="${prefix}idealo channel removal (feed repo): $status"
+          {
+            echo "**Result: $status**  ·  run: $RUN_URL"
+            echo
+            [ "$DRY_RUN" = "true" ] && echo "> Dry run on a throwaway copy: nothing was committed or pushed, no workflow was disabled."
+            echo
+            echo "| Item | Result |"; echo "|---|---|"
+            echo "| Abort reason | ${ABORT_REASON:-none} |"
+            echo "| Tests before | ${TESTS_BEFORE:-n/a} |"
+            echo "| Tests after removal | ${TESTS_AFTER:-n/a} |"
+            echo "| Files deleted / edited-or-split / added | ${FILES_REMOVED:-n/a} / ${FILES_CHANGED:-n/a} / ${FILES_ADDED:-n/a} |"
+            echo "| GMC / shared files touched | none (checked: build_feed.py, black_week.py, title_override.py, google_merchant*, brands.yaml, feed_exclusions.yaml) |"
+            echo "| idealo daily-build workflow | disabled: ${IDEALO_WF_DISABLED:-n/a (dry run)} · file: ${WF_FILE:-n/a (dry run)} |"
+            echo "| Removal commit | ${COMMIT_SHA:-n/a} |"
+            echo "| Self-disable | ${SELF_DISABLE:-not done} |"
+            if [ -s "$RUNNER_TEMP/actions.txt" ]; then
+              echo; echo "<details><summary>Removal plan</summary>"; echo; echo '```'
+              grep -v '^deleted  reports/' "$RUNNER_TEMP/actions.txt"; echo "(+ $(grep -c '^deleted  reports/' "$RUNNER_TEMP/actions.txt" || true) idealo report files in reports/)"; echo '```'; echo "</details>"
+            fi
+            if [ -s "$RUNNER_TEMP/remaining.txt" ]; then
+              echo; echo "<details><summary>Files that still mention idealo afterwards (docs, comments, shared helpers: left alone on purpose)</summary>"; echo; echo '```'
+              cat "$RUNNER_TEMP/remaining.txt"; echo '```'; echo "</details>"
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md" --assignee "$ASSIGNEE" \
+            || gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail the run if aborted
+        if: env.PROCEED == 'true' && env.ABORT_REASON != ''
+        run: |
+          echo "::error::$ABORT_REASON"
+          exit 1
