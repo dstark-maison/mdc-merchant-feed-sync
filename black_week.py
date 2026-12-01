@@ -168,18 +168,24 @@ def row_christmas_pct(row):
     return christmas_pct(row.get("vendor") or row.get("brand"), row.get("title", ""), row.get("handle", ""))
 
 
+def _iso_berlin(moment):
+    """Europe/Berlin wall time with a colon offset, e.g. 2026-11-30T23:59+01:00 (never UTC / "Z")."""
+    local = moment.astimezone(BERLIN)
+    offset = local.strftime("%z")
+    return f"{local.strftime('%Y-%m-%dT%H:%M')}{offset[:3]}:{offset[3:]}"
+
+
 def _range(start, end):
-    fmt = "%Y-%m-%dT%H:%M%z"
-    return f"{start.strftime(fmt)}/{end.strftime(fmt)}"
+    return f"{_iso_berlin(start)}/{_iso_berlin(end)}"
 
 
 def effective_date_range():
-    """Google's ISO 8601 interval of the Black Week window, e.g. 2026-11-20T16:30+0100/2026-11-30T23:59+0100."""
+    """Google's ISO 8601 interval of the Black Week window, e.g. 2026-11-20T16:30+01:00/2026-11-30T23:59+01:00."""
     return _range(WINDOW_START, WINDOW_END)
 
 
 def christmas_effective_date_range():
-    """Same for the Christmas window: 2026-12-01T00:00+0100/2026-12-25T23:59+0100."""
+    """Same for the Christmas window: 2026-12-01T00:00+01:00/2026-12-25T23:59+01:00."""
     return _range(CHRISTMAS_START, CHRISTMAS_END)
 
 

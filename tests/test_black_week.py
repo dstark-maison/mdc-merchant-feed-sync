@@ -13,7 +13,7 @@ import build_feed  # noqa: E402
 from black_week import BERLIN  # noqa: E402
 
 FIXTURE_CSV = Path(__file__).parent / "fixtures" / "sample_products_export.csv"
-EFFECTIVE = "2026-11-20T16:30+0100/2026-11-30T23:59+0100"
+EFFECTIVE = "2026-11-20T16:30+01:00/2026-11-30T23:59+01:00"
 
 
 def berlin(*args):
@@ -76,6 +76,25 @@ def test_in_window_converts_other_timezones():
 
 def test_effective_date_range():
     assert black_week.effective_date_range() == EFFECTIVE
+
+
+def test_effective_dates_are_berlin_with_colon_offset_never_utc():
+    # a UTC-based datetime is converted to Berlin wall time; summer time gives +02:00
+    assert black_week._iso_berlin(datetime(2026, 11, 30, 22, 59, tzinfo=timezone.utc)) == "2026-11-30T23:59+01:00"
+    assert black_week._iso_berlin(datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc)) == "2026-07-01T12:00+02:00"
+    for rng in (black_week.effective_date_range(), black_week.christmas_effective_date_range()):
+        assert "Z" not in rng and "+00:00" not in rng
+        start, end = rng.split("/")
+        assert datetime.fromisoformat(start).utcoffset() == timedelta(hours=1)
+        assert datetime.fromisoformat(end).utcoffset() == timedelta(hours=1)
+
+
+def test_no_sale_fields_the_minute_after_the_window_ends():
+    for now in (berlin(2026, 12, 1, 0, 0), datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc)):  # both 00:00 Berlin
+        assert black_week.gmc_sale_fields(_row(), now) == ("", "")
+        ribeco = _row("RIBECO")
+        assert black_week.gmc_sale_fields(ribeco, now) == ("", "")
+    assert black_week.gmc_sale_fields(_row(), berlin(2026, 11, 30, 23, 59, 59)) == ("26.96 EUR", EFFECTIVE)
 
 
 # ---- GMC sale fields -------------------------------------------------------------------------------------------
@@ -195,7 +214,7 @@ def test_idealo_pipeline_price_inside_and_outside_window(tmp_path, monkeypatch):
 
 
 # ---- Christmas 2026 window (1-25 Dec, flat 5 % for every Black Week product) ------------------------------------
-XMAS_EFFECTIVE = "2026-12-01T00:00+0100/2026-12-25T23:59+0100"
+XMAS_EFFECTIVE = "2026-12-01T00:00+01:00/2026-12-25T23:59+01:00"
 
 
 @pytest.fixture
