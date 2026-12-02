@@ -377,6 +377,9 @@ def manual_exclusion_reason(row, rules=None):
     handle = str(row.get("handle") or "")
     if handle.endswith("-outlet"):  # outlet clones (mdc-ops/outlet): never in GMC or idealo (owner spec 2026-11-23)
         return "outlet product (handle ends -outlet): excluded from GMC and idealo"
+    # Belt and braces (owner OK 2026-12-01): the 'outlet' tag excludes too, in case a clone's handle ever lacks the suffix.
+    if any(str(t).strip().lower() == "outlet" for t in (row.get("tags") or [])):
+        return "outlet product (tag 'outlet'): excluded from GMC and idealo"
     m = _VARIANT_IN_LINK.search(str(row.get("link") or ""))
     variant_id = m.group(1) if m else ""
     size = _norm_size(row.get("size"))
@@ -892,8 +895,9 @@ def load_products_from_csv(path):
                 "body_html": raw.get("Body (HTML)", "") or "",
                 "vendor": raw.get("Vendor", "").strip(),
                 "product_type": (raw.get("Type") or raw.get("Product Type") or "").strip(),
+                "tags": raw.get("Tags", "") or "",
             }
-        base = carry.get(handle, {"title": "", "body_html": "", "vendor": "", "product_type": ""})
+        base = carry.get(handle, {"title": "", "body_html": "", "vendor": "", "product_type": "", "tags": ""})
 
         sku = raw.get("Variant SKU", "").strip()
         if not sku:
@@ -929,6 +933,7 @@ def load_products_from_csv(path):
             availability="in_stock" if qty > 0 else "out_of_stock",
             vendor=base["vendor"],
             brand=base["vendor"],
+            tags=[t.strip() for t in base["tags"].split(",") if t.strip()],
             condition="new",
             gtin=usable_gtin(barcode),
             mpn=sku,
@@ -989,6 +994,7 @@ query($cursor: String, $locale: String!) {
         descriptionHtml
         vendor
         productType
+        tags
         status
         featuredImage { url }
         images(first: 11) { nodes { url } }
@@ -1152,6 +1158,7 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                     availability="in_stock" if qty > 0 else "out_of_stock",
                     vendor=vendor,
                     brand=vendor,
+                    tags=list(node.get("tags") or []),
                     condition="new",
                     gtin=usable_gtin(barcode),
                     mpn=sku,

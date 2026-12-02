@@ -1339,3 +1339,10 @@ def test_effective_price_of_prefers_sale_price():
 def test_outlet_handles_excluded_from_feeds():
     assert build_feed.manual_exclusion_reason({"handle": "x-outlet", "link": "", "size": ""}, rules=())
     assert not build_feed.manual_exclusion_reason({"handle": "x", "link": "", "size": ""}, rules=())
+
+
+def test_outlet_tag_excluded_from_feeds_even_without_handle_suffix():
+    row = {"handle": "x", "link": "", "size": "", "tags": ["campaign-selection", "Outlet"]}
+    assert "tag 'outlet'" in build_feed.manual_exclusion_reason(row, rules=())
+    assert build_feed.manual_exclusion_reason({"handle": "x", "link": "", "size": "", "tags": ["campaign-selection"]}, rules=()) is None
+    assert build_feed.manual_exclusion_reason({"handle": "x", "link": "", "size": ""}, rules=()) is None
