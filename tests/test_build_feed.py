@@ -1310,19 +1310,21 @@ def test_ribeco_gel_foam_topper_uses_tiers_8_9_10():
     assert build_feed.shipping_values_for("RIBECO", "6192972765", "be-nl", cfg) == ["BE:8.99 EUR:0:1:1:2", "NL:8.99 EUR:0:1:1:2"]
 
 
-# Free shipping (2026-11-21): RIBECO per-offer rates follow the automatic discount (effective price >= 75, rate <= 25 -> 0.00).
+# Free shipping (2026-11-21, cap raised 2026-12-02): RIBECO per-offer rates follow the automatic discount (effective price >= 75, rate <= 45 -> 0.00).
 _FREE_CFG = {"handling_days": [0, 1], "transit_days": [1, 2],
              "rates": {4: {"DE": "0.00", "AT": "18.62", "LU": "18.16", "BE": "18.78", "NL": "18.78", "FR": "28.39"},
-                       7: {"DE": "0.00", "AT": "28.57", "LU": "27.86", "BE": "28.81", "NL": "28.81", "FR": "41.29"}},
-             "skus": {"T4": 4, "T7": 7}}
+                       7: {"DE": "0.00", "AT": "28.57", "LU": "27.86", "BE": "28.81", "NL": "28.81", "FR": "41.29"},
+                       11: {"DE": "0.00", "AT": "45.00", "LU": "45.01", "BE": "59.00", "NL": "59.00", "FR": "59.00"}},
+             "skus": {"T4": 4, "T7": 7, "TX": 11}}
 
 
 def test_ribeco_free_shipping_rule_follows_discount_limits():
     from decimal import Decimal
     v = build_feed.shipping_values_for("RIBECO", "T4", "en", _FREE_CFG, Decimal("323.40"))
-    assert v == ["DE:0.00 EUR:0:1:1:2", "AT:0.00 EUR:0:1:1:2", "BE:0.00 EUR:0:1:1:2", "LU:0.00 EUR:0:1:1:2", "FR:28.39 EUR:0:1:1:2", "NL:0.00 EUR:0:1:1:2"]
-    # rates above EUR 25 (tier 7) stay paid, even for an expensive offer
-    assert build_feed.shipping_values_for("RIBECO", "T7", "de", _FREE_CFG, Decimal("679.00")) == ["DE:0.00 EUR:0:1:1:2", "AT:28.57 EUR:0:1:1:2", "LU:27.86 EUR:0:1:1:2"]
+    assert v == ["DE:0.00 EUR:0:1:1:2", "AT:0.00 EUR:0:1:1:2", "BE:0.00 EUR:0:1:1:2", "LU:0.00 EUR:0:1:1:2", "FR:0.00 EUR:0:1:1:2", "NL:0.00 EUR:0:1:1:2"]
+    assert build_feed.shipping_values_for("RIBECO", "T7", "be-fr", _FREE_CFG, Decimal("679.00")) == ["BE:0.00 EUR:0:1:1:2", "FR:0.00 EUR:0:1:1:2", "LU:0.00 EUR:0:1:1:2"]
+    # exactly 45.00 is free, anything above stays paid, even for an expensive offer
+    assert build_feed.shipping_values_for("RIBECO", "TX", "de", _FREE_CFG, Decimal("679.00")) == ["DE:0.00 EUR:0:1:1:2", "AT:0.00 EUR:0:1:1:2", "LU:45.01 EUR:0:1:1:2"]
     # below the threshold or unknown price: unchanged
     assert build_feed.shipping_values_for("RIBECO", "T4", "de", _FREE_CFG, Decimal("74.99"))[1] == "AT:18.62 EUR:0:1:1:2"
     assert build_feed.shipping_values_for("RIBECO", "T4", "de", _FREE_CFG)[1] == "AT:18.62 EUR:0:1:1:2"

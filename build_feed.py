@@ -162,10 +162,10 @@ SALESFEVER_SMALL_TYPES = {"Bed Benches"}
 # own label `sf_rose`. Identified by variant SKU (the feed row id / mpn), like the RIBECO table.
 SALESFEVER_ROSE_SKUS = {"396995"}
 
-# Cart threshold of the automatic Shopify discount "Versandkostenfrei ab 75 EUR" (shipping rates over EUR 25 excluded) = theme setting
+# Cart threshold of the automatic Shopify discount "Versandkostenfrei ab 75 EUR" (shipping rates over EUR 45 excluded) = theme setting
 # cart_free_shipping_threshold. A single-offer order (idealo) is free when the offer's EFFECTIVE price (after Black Week) reaches it.
 FREE_SHIPPING_THRESHOLD = Decimal("75")
-FREE_SHIPPING_MAX_RATE = Decimal("25")  # the discount excludes shipping rates above this (maximumShippingPrice)
+FREE_SHIPPING_MAX_RATE = Decimal("45")  # the discount excludes shipping rates above this (maximumShippingPrice)
 
 
 def shipping_label_for(vendor, product_type="", sku=""):
@@ -221,7 +221,7 @@ def shipping_values_for(vendor, sku, market, cfg=None, effective_price=None):
     A RIBECO SKU that is not in the table raises: a wrong or missing shipping price is never guessed.
     Free shipping (2026-11-21): when the offer's effective price (sale_price if any, else price) reaches FREE_SHIPPING_THRESHOLD, every
     country whose tier rate is at most FREE_SHIPPING_MAX_RATE is sent as 0.00 -- exactly what the automatic discount gives at checkout;
-    higher rates (e.g. FR tiers 4-7) stay as they are."""
+    higher rates stay as they are (since 2026-12-02 the cap is 45, above every RIBECO tier)."""
     if (vendor or "").strip() != "RIBECO":
         return []
     cfg = cfg or load_ribeco_shipping()
