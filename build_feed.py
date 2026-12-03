@@ -1011,7 +1011,7 @@ query($cursor: String, $locale: String!) {
               price
               barcode
               inventoryQuantity
-              selectedOptions { name value }
+              selectedOptions { name value optionValue { translations(locale: $locale) { key value } } }
               genderMetafield: metafield(namespace: "mm-google-shopping", key: "gender") { value }
               ageGroupMetafield: metafield(namespace: "mm-google-shopping", key: "age_group") { value }
             }
@@ -1022,6 +1022,30 @@ query($cursor: String, $locale: String!) {
   }
 }
 """
+
+
+# Option names that mean "firmness", keyed by the language they are written in. The base value of such an option is in
+# that same language (shop primary locale is EN; not yet converted supplier products still carry German base texts).
+FIRMNESS_OPTION_NAMES = {"comfort": "en", "firmness": "en", "komfort": "de", "härtegrad": "de"}
+
+
+def firmness_for(selected_options, locale, is_primary=False):
+    """-> (value in the market's language, missing) from a variant's raw selectedOptions. The published translation wins;
+    the base value is used only when its option name shows it is already in the market's language. Otherwise ("", True):
+    no other language leaks into the title and nothing is invented. No firmness option -> ("", False)."""
+    for opt in selected_options or []:
+        base_language = FIRMNESS_OPTION_NAMES.get((opt.get("name") or "").strip().lower())
+        if not base_language:
+            continue
+        if not is_primary:
+            translations = ((opt.get("optionValue") or {}).get("translations")) or []
+            for t in translations:
+                if t.get("key") == "name" and (t.get("value") or "").strip():
+                    return t["value"].strip(), False
+        if base_language == locale:
+            return (opt.get("value") or "").strip(), False
+        return "", True
+    return "", False
 
 
 def load_products_from_shopify_api(shop_domain, client_id, client_secret, market="de"):
@@ -1138,6 +1162,7 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                 option_color = _option_value_containing(selected_options, "colo")
                 color = color_pattern_label or option_color
                 size = strip_size_quantity_prefix(_option_value_containing(selected_options, "size"))
+                firmness, firmness_missing = firmness_for(v.get("selectedOptions"), locale, is_primary)
                 # Native deep link: Shopify preselects the variant for ?variant=<numeric id>. The old
                 # ?variant_sku=<sku> parameter is never read by the theme, so every offer landed on the default
                 # variant (and each such URL was a separate crawl target in Search Console).
@@ -1166,6 +1191,8 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                     color=color,
                     option_color=option_color,
                     size=size,
+                    firmness=firmness,
+                    firmness_missing=firmness_missing,
                     product_type=product_type,
                     material=material,
                     shipping_label=shipping_label_for(vendor, product_type, sku),
@@ -1215,6 +1242,10 @@ def run_pipeline(rows, out_basename, run_label, market="de", now=None):
                                   "applied": "y" if title_override.applies_to(row.get("vendor")) and new_title != row.get("title", "") else "n", "flag": ";".join(t_flags)})
             if title_override.applies_to(row.get("vendor")):
                 row["title"] = new_title
+        # All markets: variants that differ only in firmness need it in the title (runs after the DE override).
+        if row.get("firmness") and (row.get("vendor") or "").strip() not in title_override.HELD_VENDORS:
+            row["title"] = title_override.add_variant_facts(
+                row.get("title", ""), row.get("size", ""), row["firmness"], row.get("brand", ""))
         if is_unknown:
             label = row["vendor"] or "(empty vendor)"
             unknown_vendors[label] = unknown_vendors.get(label, 0) + 1
@@ -1303,6 +1334,11 @@ def run_pipeline(rows, out_basename, run_label, market="de", now=None):
         f"- Spec line appended (VENDOR_SPEC_CONFIG vendors, before validation): {spec_enriched}",
         "",
     ]
+    no_firmness = [r for r in accepted if r.get("firmness_missing")]
+    if no_firmness:
+        report_lines.append(f"## Firmness not in title: option value has no {locale} translation ({len(no_firmness)})")
+        report_lines += [f"- `{r.get('id')}` {r.get('title')}" for r in no_firmness]
+        report_lines.append("")
     if unknown_vendors:
         report_lines.append(f"## Unknown vendors ({len(unknown_vendors)}) -- add to brands.yaml")
         report_lines.append(

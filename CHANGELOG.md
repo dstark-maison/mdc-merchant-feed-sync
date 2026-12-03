@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-03 -- firmness (and missing size) in feed titles
+
+- All four markets: variants with a firmness option (Comfort / Komfort) get the firmness in the title, plus the size
+  if the title has none. The value comes from the published translation, or the base text when it is already in the
+  market's language; otherwise the title is left alone and the build report lists the SKU.
+
 ## 2026-11-09 -- campaign rebuild backstop + GTIN-14 normalisation
 
 - `build-feed.yml`: two dated backstop crons (20-30 Nov, 1-27 Dec 2026, every 2 h at :47) behind a cron-job.org

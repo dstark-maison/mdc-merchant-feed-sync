@@ -149,6 +149,26 @@ def build_title(raw_title, current_title, vendor, brand, variant_size, product_t
     return title, flags
 
 
+def add_variant_facts(title, variant_size, firmness, brand=""):
+    """Appends the variant size (only if the title has no dimension yet) and the firmness, in front of a " – {brand}"
+    suffix: "3-Kammer-Kissen 40x80 – RIBECO" -> "3-Kammer-Kissen 40x80, Weich – RIBECO". Over 150 characters the
+    original title words are shortened, never the size, firmness or suffix."""
+    title, firmness = (title or "").strip(), (firmness or "").strip()
+    if not title or not firmness:
+        return title
+    suffix = f"{SUFFIX_SEP}{brand}" if brand and title.endswith(f"{SUFFIX_SEP}{brand}") else ""
+    body = title[:len(title) - len(suffix)]
+    size = "" if DIM_RE.search(body) else normalise_dims(variant_size)[0]
+    if re.search(rf"(?<!\w){re.escape(firmness)}(?!\w)", body, re.IGNORECASE):
+        firmness = ""
+    added = (f" {size}" if size else "") + (f", {firmness}" if firmness else "")
+    room = MAX_TITLE_LEN - len(added) - len(suffix)
+    if len(body) > room:
+        cut = body[:room + 1]
+        body = (cut.rsplit(" ", 1)[0] if " " in cut else cut[:room]).rstrip(" ,-–|/+&")
+    return body + added + suffix
+
+
 def write_report(records, path):
     """Audit CSV: item_id, brand, old_title, new_title, changed (y/n), flag. Sorted by brand, flagged rows first."""
     import csv
