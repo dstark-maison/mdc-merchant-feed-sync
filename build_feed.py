@@ -1029,12 +1029,17 @@ query($cursor: String, $locale: String!) {
 FIRMNESS_OPTION_NAMES = {"comfort": "en", "firmness": "en", "komfort": "de", "härtegrad": "de"}
 
 
-def firmness_for(selected_options, locale, is_primary=False):
+# Same for the duvet warmth class. DE and NL titles put the class name in front of the value; EN and FR show the value alone.
+WARMTH_OPTION_NAMES = {"warmth rating": "en", "wärmeklasse": "de"}
+WARMTH_TITLE_PREFIX = {"de": "Wärmeklasse ", "nl": "Warmteklasse "}
+
+
+def option_value_in_market(selected_options, option_names, locale, is_primary=False):
     """-> (value in the market's language, missing) from a variant's raw selectedOptions. The published translation wins;
     the base value is used only when its option name shows it is already in the market's language. Otherwise ("", True):
-    no other language leaks into the title and nothing is invented. No firmness option -> ("", False)."""
+    no other language leaks into the title and nothing is invented. No such option -> ("", False)."""
     for opt in selected_options or []:
-        base_language = FIRMNESS_OPTION_NAMES.get((opt.get("name") or "").strip().lower())
+        base_language = option_names.get((opt.get("name") or "").strip().lower())
         if not base_language:
             continue
         if not is_primary:
@@ -1046,6 +1051,16 @@ def firmness_for(selected_options, locale, is_primary=False):
             return (opt.get("value") or "").strip(), False
         return "", True
     return "", False
+
+
+def firmness_for(selected_options, locale, is_primary=False):
+    return option_value_in_market(selected_options, FIRMNESS_OPTION_NAMES, locale, is_primary)
+
+
+def warmth_for(selected_options, locale, is_primary=False):
+    """-> (title fragment such as "Wärmeklasse Warm" or "Chaude", missing)."""
+    value, missing = option_value_in_market(selected_options, WARMTH_OPTION_NAMES, locale, is_primary)
+    return (WARMTH_TITLE_PREFIX.get(locale, "") + value if value else ""), missing
 
 
 def load_products_from_shopify_api(shop_domain, client_id, client_secret, market="de"):
@@ -1163,6 +1178,7 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                 color = color_pattern_label or option_color
                 size = strip_size_quantity_prefix(_option_value_containing(selected_options, "size"))
                 firmness, firmness_missing = firmness_for(v.get("selectedOptions"), locale, is_primary)
+                warmth, warmth_missing = warmth_for(v.get("selectedOptions"), locale, is_primary)
                 # Native deep link: Shopify preselects the variant for ?variant=<numeric id>. The old
                 # ?variant_sku=<sku> parameter is never read by the theme, so every offer landed on the default
                 # variant (and each such URL was a separate crawl target in Search Console).
@@ -1193,6 +1209,8 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                     size=size,
                     firmness=firmness,
                     firmness_missing=firmness_missing,
+                    warmth=warmth,
+                    warmth_missing=warmth_missing,
                     product_type=product_type,
                     material=material,
                     shipping_label=shipping_label_for(vendor, product_type, sku),
@@ -1242,10 +1260,11 @@ def run_pipeline(rows, out_basename, run_label, market="de", now=None):
                                   "applied": "y" if title_override.applies_to(row.get("vendor")) and new_title != row.get("title", "") else "n", "flag": ";".join(t_flags)})
             if title_override.applies_to(row.get("vendor")):
                 row["title"] = new_title
-        # All markets: variants that differ only in firmness need it in the title (runs after the DE override).
-        if row.get("firmness") and (row.get("vendor") or "").strip() not in title_override.HELD_VENDORS:
-            row["title"] = title_override.add_variant_facts(
-                row.get("title", ""), row.get("size", ""), row["firmness"], row.get("brand", ""))
+        # All markets: variants that differ only in firmness or warmth class need it in the title (after the DE override).
+        for fact in (row.get("firmness"), row.get("warmth")):
+            if fact and (row.get("vendor") or "").strip() not in title_override.HELD_VENDORS:
+                row["title"] = title_override.add_variant_facts(
+                    row.get("title", ""), row.get("size", ""), fact, row.get("brand", ""))
         if is_unknown:
             label = row["vendor"] or "(empty vendor)"
             unknown_vendors[label] = unknown_vendors.get(label, 0) + 1
@@ -1334,10 +1353,10 @@ def run_pipeline(rows, out_basename, run_label, market="de", now=None):
         f"- Spec line appended (VENDOR_SPEC_CONFIG vendors, before validation): {spec_enriched}",
         "",
     ]
-    no_firmness = [r for r in accepted if r.get("firmness_missing")]
-    if no_firmness:
-        report_lines.append(f"## Firmness not in title: option value has no {locale} translation ({len(no_firmness)})")
-        report_lines += [f"- `{r.get('id')}` {r.get('title')}" for r in no_firmness]
+    no_fact = [r for r in accepted if r.get("firmness_missing") or r.get("warmth_missing")]
+    if no_fact:
+        report_lines.append(f"## Firmness / warmth not in title: option value has no {locale} translation ({len(no_fact)})")
+        report_lines += [f"- `{r.get('id')}` {r.get('title')}" for r in no_fact]
         report_lines.append("")
     if unknown_vendors:
         report_lines.append(f"## Unknown vendors ({len(unknown_vendors)}) -- add to brands.yaml")

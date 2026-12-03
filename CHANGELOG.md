@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 -- warmth class in duvet titles
+
+- Variants with a warmth option (Warmth rating / Wärmeklasse) get it in the title, with the size if missing:
+  DE "…, Wärmeklasse Warm – RIBECO", NL "…, Warmteklasse Warm", EN and FR the value alone.
+
 ## 2026-12-03 -- firmness (and missing size) in feed titles
 
 - All four markets: variants with a firmness option (Comfort / Komfort) get the firmness in the title, plus the size

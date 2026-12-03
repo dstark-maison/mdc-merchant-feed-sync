@@ -65,3 +65,28 @@ def test_pipeline_titles_differ_by_firmness(tmp_path, monkeypatch, market, title
     build_feed.run_pipeline(rows, "feed", "test", market=market)
     with open(tmp_path / "feed.csv", encoding="utf-8") as fh:
         assert tuple(r["title"] for r in csv.DictReader(fh)) == expected
+
+
+def warm(name, value, translated=None):
+    tr = [{"key": "name", "value": translated}] if translated else []
+    return [{"name": name, "value": value, "optionValue": {"translations": tr}}]
+
+
+@pytest.mark.parametrize("locale,primary,translated,expected", [
+    ("de", False, "Warm", "Wärmeklasse Warm"), ("nl", False, "Warm", "Warmteklasse Warm"),
+    ("en", True, None, "Warm"), ("fr", False, "Chaude", "Chaude")])
+def test_warmth_prefix_only_in_de_and_nl(locale, primary, translated, expected):
+    assert build_feed.warmth_for(warm("Warmth rating", "Warm", translated), locale, primary) == (expected, False)
+
+
+def test_warmth_without_translation_stays_out():
+    assert build_feed.warmth_for(warm("Warmth rating", "Light"), "fr") == ("", True)
+    assert build_feed.warmth_for(warm("Wärmeklasse", "Leicht"), "de") == ("Wärmeklasse Leicht", False)
+
+
+@pytest.mark.parametrize("title,brand,fact,expected", [
+    ("Daunendecke 200x200 – RIBECO", "RIBECO", "Wärmeklasse Warm", "Daunendecke 200x200, Wärmeklasse Warm – RIBECO"),
+    ("Down Duvet", "RIBECO", "Warm", "Down Duvet 200x200, Warm"),
+    ("Couette en duvet", "RIBECO", "Chaude", "Couette en duvet 200x200, Chaude")])
+def test_warmth_title_shape(title, brand, fact, expected):
+    assert to.add_variant_facts(title, "200×200 cm", fact, brand) == expected
