@@ -805,6 +805,30 @@ def _csv_option_value(raw, option_name):
     return ""
 
 
+_SINGLE_SIZE_RE = re.compile(r"^(?:Size:\s*)?(\d+(?:[.,]\d+)?)\s*[×x]\s*(\d+(?:[.,]\d+)?)\s*cm(?:\.?$|\.\s+Overall dimensions\b)")
+
+
+def size_from_size_fit(value):
+    """Size for products without a Size option, from maison_seo.size_fit (rich text, manufacturer data). Only when the
+    first paragraph states exactly one W × H size and no later paragraph is another bare size; otherwise ""."""
+    try:
+        blocks = json.loads(value or "")["children"]
+    except (ValueError, TypeError, KeyError):
+        return ""
+
+    def text(node):
+        return node.get("value") or "".join(text(c) for c in node.get("children") or [])
+
+    paragraphs = [text(b).strip() for b in blocks]
+    paragraphs = [t for t in paragraphs if t]
+    if not paragraphs:
+        return ""
+    m = _SINGLE_SIZE_RE.match(paragraphs[0])
+    if not m or any(_SINGLE_SIZE_RE.match(t) for t in paragraphs[1:]):
+        return ""
+    return f"{m.group(1)}x{m.group(2)}"
+
+
 def _color_pattern_label(color_pattern_metafield):
     """Resolves the shopify.color-pattern category metafield (a
     list.metaobject_reference to Shopify's standard "Color" metaobject
@@ -1000,6 +1024,7 @@ query($cursor: String, $locale: String!) {
         images(first: 11) { nodes { url } }
         translations(locale: $locale) { key value }
         fabricMetafield: metafield(namespace: "maison_seo", key: "fabric") { value }
+        sizeFitMetafield: metafield(namespace: "maison_seo", key: "size_fit") { value }
         colorPatternMetafield: metafield(namespace: "shopify", key: "color-pattern") {
           references(first: 5) { nodes { ... on Metaobject { field(key: "label") { value } } } }
         }
@@ -1207,6 +1232,8 @@ def load_products_from_shopify_api(shop_domain, client_id, client_secret, market
                     color=color,
                     option_color=option_color,
                     size=size,
+                    # applied to `size` only after the title and exclusion steps (run_pipeline), so titles stay as they are
+                    fit_size="" if size else size_from_size_fit((node.get("sizeFitMetafield") or {}).get("value")),
                     firmness=firmness,
                     firmness_missing=firmness_missing,
                     warmth=warmth,
@@ -1302,6 +1329,11 @@ def run_pipeline(rows, out_basename, run_label, market="de", now=None):
             continue
 
         accepted.append(row)
+
+    # Size attribute for offers without a Size option, from manufacturer data (maison_seo.size_fit). Attribute only.
+    for row in accepted:
+        if not row.get("size") and row.get("fit_size"):
+            row["size"] = row["fit_size"]
 
     # Black Week 2026: sale_price + effective date for matching rows (price stays regular). now=None -> current time.
     for row in accepted:

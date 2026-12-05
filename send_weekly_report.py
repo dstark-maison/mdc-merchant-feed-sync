@@ -16,6 +16,7 @@ Usage:
   python send_weekly_report.py --send          # actually calls Resend (needs RESEND_API_KEY)
 """
 import argparse
+import csv
 import os
 import sys
 from datetime import date, timedelta
@@ -32,6 +33,10 @@ if hasattr(sys.stdout, "reconfigure"):
 
 ROOT = Path(__file__).parent
 REPORTS_DIR = ROOT / "reports"
+FEED_CSV = ROOT / "data" / "google_merchant_feed.csv"
+
+# Products that blog guide tables list as sold out (dated 5 December 2026). The digest says when one is back.
+STOCK_WATCH = ("tencel-summer-duvet", "tencel-high-summer-cover")
 
 RESEND_FROM = "Merchant Feed Sync Bot <sync@reports.maisondecocon.com>"
 RESEND_TO = ["ds@maisondecocon.com"]
@@ -51,6 +56,25 @@ def collect_week(end_date=None):
         path = REPORTS_DIR / f"{day.isoformat()}.md"
         results.append((day, path.read_text(encoding="utf-8") if path.exists() else None))
     return results
+
+
+def stock_watch(feed_path=FEED_CSV, handles=STOCK_WATCH):
+    """Digest lines for the watched products, read from the current DE feed (in_stock = quantity above zero)."""
+    lines = ["## Stock watch: summer duvets"]
+    if not feed_path.exists():
+        return lines + [f"- CHECK FAILED: {feed_path.name} is missing.", ""]
+    with feed_path.open(encoding="utf-8-sig", newline="") as handle_:
+        rows = list(csv.DictReader(handle_))
+    for handle in handles:
+        own = [r for r in rows if r["link"].split("?")[0].rstrip("/").endswith(f"/products/{handle}")]
+        back = [r["size"] for r in own if r["availability"] == "in_stock"]
+        if not own:
+            lines.append(f"- {handle}: CHECK FAILED, not found in the feed.")
+        elif back:
+            lines.append(f"- ⚠️ {handle}: BACK IN STOCK ({', '.join(back)}). Update the guide tables (sold-out note dated 5 December 2026).")
+        else:
+            lines.append(f"- {handle}: still sold out ({len(own)} variants).")
+    return lines + [""]
 
 
 def build_digest(week):
@@ -86,6 +110,8 @@ def build_digest(week):
             "this is the exact failure mode that caused the original suspension."
         )
         lines.append("")
+
+    lines.extend(stock_watch())
 
     lines.append("## Daily reports")
     for day, text in present:
